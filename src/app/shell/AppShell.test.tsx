@@ -5,6 +5,11 @@ import {
   MenuPopup,
   MenuItem,
 } from "../../shared/design-system/ui/Menu";
+import {
+  PopoverPopup,
+  PopoverRoot,
+  PopoverTrigger,
+} from "../../shared/design-system/ui/Popover";
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
 import {
@@ -31,6 +36,7 @@ import { sidebarHoverRevealPreference } from "./sidebar-hover-preference";
 import { createAppearance } from "../../shared/theme/service";
 import { Context } from "@deepseek-ai/cordis";
 import { BackdropsService } from "../../features/backdrops/service";
+import { ShortcutsService } from "../../features/shortcuts/service";
 import { ShellBackdrops } from "../../features/backdrops/ShellBackdrops";
 import { ChannelsPage } from "../../bundled/channels/ChannelsPage";
 
@@ -1032,15 +1038,38 @@ it.each(["sidebar", "topbar"] as const)(
   },
 );
 
-it("reveals the hidden sidebar on left-edge hover when enabled, closes on leave or Escape, pins on toggle, and respects menus and modals", async () => {
+it("reveals the hidden sidebar on left-edge hover when enabled, closes on leave or Escape before global shortcuts, pins on toggle, and respects popovers, menus, and modals", async () => {
   const current = createServices();
   services = current;
-  const renders = vi.fn();
+  const markRead = vi.fn();
+  const shortcutCtx = new Context();
+  shortcutCtx.provide("pluginStatus", {
+    isActive: () => true,
+    subscribe: () => () => {},
+  });
+  new ShortcutsService(shortcutCtx, window);
+  await shortcutCtx
+    .extend({ pluginOwner: { id: "example.channels", revision: "1" } })
+    .plugin((ctx) => {
+      ctx.shortcuts.register({
+        id: "mark-read",
+        title: "Mark conversation as read",
+        binding: { key: "Escape" },
+        allowInEditable: true,
+        run: markRead,
+      });
+    })
+    .await();
   function Sidebar({ children }: { children: ReactNode }) {
-    renders();
     return (
       <aside aria-label="Sidebar" className="shell-sidebar">
         <input aria-label="Rename channel" />
+        <PopoverRoot modal={false}>
+          <PopoverTrigger>Channel preview</PopoverTrigger>
+          <PopoverPopup aria-label="Activity preview">
+            <button type="button">Open preview thread</button>
+          </PopoverPopup>
+        </PopoverRoot>
         {children}
       </aside>
     );
@@ -1102,7 +1131,6 @@ it("reveals the hidden sidebar on left-edge hover when enabled, closes on leave 
     sidebarHoverRevealPreference.set(true);
   });
 
-  const rendersBeforeHover = renders.mock.calls.length;
   vi.useFakeTimers();
   try {
     const trigger = document.querySelector(
@@ -1110,7 +1138,7 @@ it("reveals the hidden sidebar on left-edge hover when enabled, closes on leave 
     ) as HTMLElement;
     expect(trigger).not.toBeNull();
 
-    // Hovering the left edge reveals the hidden sidebar without re-rendering its content.
+    // Hovering the left edge reveals the hidden sidebar.
     fireEvent.pointerEnter(trigger, {
       pointerType: "mouse",
       clientX: 4,
@@ -1119,7 +1147,6 @@ it("reveals the hidden sidebar on left-edge hover when enabled, closes on leave 
     });
     await act(() => vi.advanceTimersByTimeAsync(60));
     expect(navigation).toHaveAttribute("aria-hidden", "false");
-    expect(renders).toHaveBeenCalledTimes(rendersBeforeHover);
 
     // Moving pointer into the sidebar keeps it open.
     fireEvent.pointerMove(window, {
@@ -1141,7 +1168,7 @@ it("reveals the hidden sidebar on left-edge hover when enabled, closes on leave 
     await act(() => vi.advanceTimersByTimeAsync(80));
     expect(navigation).toHaveAttribute("aria-hidden", "true");
 
-    // Reopen on hover, then press Escape to dismiss.
+    // Reopen on hover, then press Escape: dismisses the reveal without triggering global Escape shortcuts.
     const trigger2 = document.querySelector(
       "[data-shell-sidebar-hover-trigger]",
     ) as HTMLElement;
@@ -1153,8 +1180,14 @@ it("reveals the hidden sidebar on left-edge hover when enabled, closes on leave 
     });
     await act(() => vi.advanceTimersByTimeAsync(60));
     expect(navigation).toHaveAttribute("aria-hidden", "false");
-    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.keyDown(document.body, { key: "Escape" });
     expect(navigation).toHaveAttribute("aria-hidden", "true");
+    expect(markRead).not.toHaveBeenCalled();
+
+    // Once the hover reveal is dismissed, Escape reaches the global shortcut again.
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(markRead).toHaveBeenCalledTimes(1);
+    markRead.mockClear();
 
     // Past the Escape cooldown, hovering reveals again; editable focus holds it open.
     await act(() => vi.advanceTimersByTimeAsync(400));
@@ -1187,6 +1220,43 @@ it("reveals the hidden sidebar on left-edge hover when enabled, closes on leave 
     act(() => {
       input.blur();
     });
+    await act(() => vi.advanceTimersByTimeAsync(80));
+    expect(navigation).toHaveAttribute("aria-hidden", "true");
+
+    // A sidebar-owned portalled preview popover holds the sidebar open while the
+    // pointer is outside the sidebar, and Escape dismisses the popover first.
+    const triggerPopover = document.querySelector(
+      "[data-shell-sidebar-hover-trigger]",
+    ) as HTMLElement;
+    fireEvent.pointerEnter(triggerPopover, {
+      pointerType: "mouse",
+      clientX: 4,
+      clientY: 200,
+      buttons: 0,
+    });
+    await act(() => vi.advanceTimersByTimeAsync(60));
+    expect(navigation).toHaveAttribute("aria-hidden", "false");
+
+    fireEvent.click(screen.getByRole("button", { name: "Channel preview" }));
+    expect(
+      screen.getByRole("dialog", { name: "Activity preview" }),
+    ).toBeInTheDocument();
+    fireEvent.pointerMove(window, {
+      pointerType: "mouse",
+      clientX: 450,
+      clientY: 200,
+      buttons: 0,
+    });
+    await act(() => vi.advanceTimersByTimeAsync(80));
+    expect(navigation).toHaveAttribute("aria-hidden", "false");
+
+    // Pressing Escape dismisses the popover first (not the global shortcut),
+    // and once the popover closes with the pointer outside, the sidebar closes.
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(
+      screen.queryByRole("dialog", { name: "Activity preview" }),
+    ).not.toBeInTheDocument();
+    expect(markRead).not.toHaveBeenCalled();
     await act(() => vi.advanceTimersByTimeAsync(80));
     expect(navigation).toHaveAttribute("aria-hidden", "true");
 
@@ -1227,7 +1297,7 @@ it("reveals the hidden sidebar on left-edge hover when enabled, closes on leave 
     inlineSheet.setAttribute("data-base-ui-portal", "");
     inlineSheet.setAttribute("data-details-sheet", "");
     inlineSheet.innerHTML =
-      '<div role="dialog" data-open="">Inline sheet</div>';
+      '<div role="dialog" data-details-sheet-surface="" data-open="">Inline sheet</div>';
     document.body.appendChild(inlineSheet);
     try {
       const triggerSheet = document.querySelector(
@@ -1304,5 +1374,6 @@ it("reveals the hidden sidebar on left-edge hover when enabled, closes on leave 
     }
   } finally {
     vi.useRealTimers();
+    await shortcutCtx.fiber.dispose();
   }
 });

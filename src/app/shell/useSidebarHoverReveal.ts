@@ -8,7 +8,9 @@ import {
 } from "react";
 import {
   activeModal,
+  behindActiveOverlay,
   hasOpenMenu,
+  hasOpenSuggestion,
   observeOverlays,
 } from "../../shared/design-system/overlayLayer";
 import { hoverOpenTiming } from "../../shared/design-system/ui/hoverIntent";
@@ -23,6 +25,37 @@ const ESCAPE_COOLDOWN_MS = 350;
 
 const EDITABLE_SELECTOR =
   'input, textarea, select, [contenteditable="true"], [contenteditable=""]';
+
+const UNAVAILABLE_OVERLAY =
+  '[hidden], [inert], [aria-hidden="true"], [data-closed], [data-ending-style]';
+
+const POPUP_ROLE_SELECTOR = '[role="dialog"], [role="menu"], [role="listbox"]';
+
+function isNonSheetOverlay(popup: Element): boolean {
+  return (
+    !popup.hasAttribute("data-details-sheet-surface") &&
+    !popup.closest("[data-details-sheet]")
+  );
+}
+
+function hasOpenOwnedPopover(container: HTMLElement | null): boolean {
+  if (!container) return false;
+  const triggers = container.querySelectorAll(
+    '[aria-haspopup][aria-expanded="true"][aria-controls]',
+  );
+  for (const trigger of triggers) {
+    const ids = trigger.getAttribute("aria-controls")?.split(/\s+/) ?? [];
+    for (const id of ids) {
+      if (!id) continue;
+      const popup = document.getElementById(id);
+      if (!popup?.matches(POPUP_ROLE_SELECTOR)) continue;
+      if (!isNonSheetOverlay(popup)) continue;
+      if (popup.closest(UNAVAILABLE_OVERLAY)) continue;
+      return true;
+    }
+  }
+  return false;
+}
 
 function hasEditableFocusInside(container: HTMLElement | null): boolean {
   if (!container) return false;
@@ -85,6 +118,7 @@ export function useSidebarHoverReveal({
     if (creationOpenRef.current) return true;
     if (pointerDownInsideRef.current) return true;
     if (hasOpenMenu(document)) return true;
+    if (hasOpenOwnedPopover(navigationRef.current)) return true;
     if (hasEditableFocusInside(navigationRef.current)) return true;
     return false;
   }, [navigationRef]);
@@ -277,8 +311,13 @@ export function useSidebarHoverReveal({
         event.key === "Escape" &&
         !event.shiftKey &&
         !event.defaultPrevented &&
+        !event.isComposing &&
+        event.keyCode !== 229 &&
         !activeModal(document) &&
         !hasOpenMenu(document) &&
+        !hasOpenSuggestion(document) &&
+        !hasOpenOwnedPopover(nav) &&
+        !(nav && behindActiveOverlay(nav, null, isNonSheetOverlay)) &&
         !creationOpenRef.current
       ) {
         event.preventDefault();
@@ -292,7 +331,10 @@ export function useSidebarHoverReveal({
     window.addEventListener("pointerup", onPointerUp, true);
     window.addEventListener("pointercancel", onPointerUp, true);
     window.addEventListener("blur", onWindowBlur);
-    window.addEventListener("keydown", onKeyDown);
+    // Register on document (bubbling) so Escape closes the hover-revealed
+    // sidebar before window-level global shortcuts (e.g. mark-read) run, while
+    // yielding to modals, menus, suggestions, and popovers above it.
+    document.addEventListener("keydown", onKeyDown);
     document.addEventListener("mouseleave", onDocumentMouseLeave);
     nav?.addEventListener("pointerdown", onNavPointerDown);
     nav?.addEventListener("pointerleave", onNavPointerLeave);
@@ -304,7 +346,7 @@ export function useSidebarHoverReveal({
       window.removeEventListener("pointerup", onPointerUp, true);
       window.removeEventListener("pointercancel", onPointerUp, true);
       window.removeEventListener("blur", onWindowBlur);
-      window.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("keydown", onKeyDown);
       document.removeEventListener("mouseleave", onDocumentMouseLeave);
       nav?.removeEventListener("pointerdown", onNavPointerDown);
       nav?.removeEventListener("pointerleave", onNavPointerLeave);
