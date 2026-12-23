@@ -22,7 +22,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type {
   PageSidebarProps,
@@ -1041,7 +1041,7 @@ it.each(["sidebar", "topbar"] as const)(
 it("reveals the hidden sidebar on left-edge hover when enabled, closes on leave or Escape before global shortcuts, pins on toggle, and respects popovers, menus, and modals", async () => {
   const current = createServices();
   services = current;
-  const markRead = vi.fn();
+  let setConversationUnread: ((unread: boolean) => void) | undefined;
   const shortcutCtx = new Context();
   shortcutCtx.provide("pluginStatus", {
     isActive: () => true,
@@ -1056,10 +1056,15 @@ it("reveals the hidden sidebar on left-edge hover when enabled, closes on leave 
         title: "Mark conversation as read",
         binding: { key: "Escape" },
         allowInEditable: true,
-        run: markRead,
+        run: () => setConversationUnread?.(false),
       });
     })
     .await();
+  function ConversationStatus() {
+    const [unread, setUnread] = useState(true);
+    setConversationUnread = setUnread;
+    return <div role="status">{unread ? "Unread" : "Read"}</div>;
+  }
   function Sidebar({ children }: { children: ReactNode }) {
     return (
       <aside aria-label="Sidebar" className="shell-sidebar">
@@ -1099,7 +1104,7 @@ it("reveals the hidden sidebar on left-edge hover when enabled, closes on leave 
         accountActions={current.accountActions}
         appearance={testAppearance}
       >
-        content
+        <ConversationStatus />
       </AppShell>
     </ToastProvider>
   );
@@ -1191,12 +1196,15 @@ it("reveals the hidden sidebar on left-edge hover when enabled, closes on leave 
     expect(navigation).toHaveAttribute("aria-hidden", "false");
     fireEvent.keyDown(document.body, { key: "Escape" });
     expect(navigation).toHaveAttribute("aria-hidden", "true");
-    expect(markRead).not.toHaveBeenCalled();
+    expect(screen.getByRole("status")).toHaveTextContent("Unread");
 
     // Once the hover reveal is dismissed, Escape reaches the global shortcut again.
     fireEvent.keyDown(document.body, { key: "Escape" });
-    expect(markRead).toHaveBeenCalledTimes(1);
-    markRead.mockClear();
+    expect(screen.getByRole("status")).toHaveTextContent("Read");
+    act(() => {
+      setConversationUnread?.(true);
+    });
+    expect(screen.getByRole("status")).toHaveTextContent("Unread");
 
     // Past the Escape cooldown, hovering reveals again; editable focus holds it open.
     await act(() => vi.advanceTimersByTimeAsync(400));
@@ -1265,7 +1273,7 @@ it("reveals the hidden sidebar on left-edge hover when enabled, closes on leave 
     expect(
       screen.queryByRole("dialog", { name: "Activity preview" }),
     ).not.toBeInTheDocument();
-    expect(markRead).not.toHaveBeenCalled();
+    expect(screen.getByRole("status")).toHaveTextContent("Unread");
     await act(() => vi.advanceTimersByTimeAsync(80));
     expect(navigation).toHaveAttribute("aria-hidden", "true");
 
