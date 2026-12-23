@@ -195,7 +195,7 @@ export function useSidebarHoverReveal({
   }, [closeNow, isHeldOpen, isPointInsideSidebar]);
 
   const scheduleOpen = useCallback(() => {
-    if (openTimerRef.current !== undefined) return;
+    clearOpenTimer();
     openTimerRef.current = window.setTimeout(() => {
       openTimerRef.current = undefined;
       if (isBlockedForOpen()) return;
@@ -203,7 +203,7 @@ export function useSidebarHoverReveal({
       clearCloseTimer();
       setHoverOpen(true);
     }, hoverOpenTiming.control.delay);
-  }, [clearCloseTimer, isBlockedForOpen]);
+  }, [clearCloseTimer, clearOpenTimer, isBlockedForOpen]);
 
   // Reset hover state whenever the feature is disabled, pinned open, or Settings opens.
   useEffect(() => {

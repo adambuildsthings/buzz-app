@@ -1138,14 +1138,23 @@ it("reveals the hidden sidebar on left-edge hover when enabled, closes on leave 
     ) as HTMLElement;
     expect(trigger).not.toBeNull();
 
-    // Hovering the left edge reveals the hidden sidebar.
+    // Hovering the left edge waits until the pointer rests: movement restarts the delay.
     fireEvent.pointerEnter(trigger, {
       pointerType: "mouse",
       clientX: 4,
       clientY: 200,
       buttons: 0,
     });
-    await act(() => vi.advanceTimersByTimeAsync(60));
+    await act(() => vi.advanceTimersByTimeAsync(30));
+    fireEvent.pointerMove(trigger, {
+      pointerType: "mouse",
+      clientX: 4,
+      clientY: 220,
+      buttons: 0,
+    });
+    await act(() => vi.advanceTimersByTimeAsync(30));
+    expect(navigation).toHaveAttribute("aria-hidden", "true");
+    await act(() => vi.advanceTimersByTimeAsync(30));
     expect(navigation).toHaveAttribute("aria-hidden", "false");
 
     // Moving pointer into the sidebar keeps it open.
